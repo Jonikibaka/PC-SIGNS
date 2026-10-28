@@ -1,0 +1,20 @@
+# Виртуальное окружение и кэш Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Данные: разметка HaGRID и свои записи весят много, в git не кладём
+data/*
+!data/.gitkeep
+
+# Файлы моделей MediaPipe скачиваются скриптом
+models/*.task
+
+# IDE и системные файлы
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
