@@ -1,0 +1,664 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PC-SIGNS: запись жестов</title>
+<style>
+  :root {
+    --bg: #f5f6f8;
+    --surface: #ffffff;
+    --text: #1c2026;
+    --muted: #5f6874;
+    --border: #dfe3e8;
+    --accent: #2563eb;
+    --accent-soft: #e8effd;
+    --on-accent: #ffffff;
+    --rec: #dc2626;
+    --ok: #16a34a;
+    --track: #e9ecf0;
+    --kbd: #eef1f4;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111316;
+      --surface: #1a1d22;
+      --text: #e6e8eb;
+      --muted: #9aa3ad;
+      --border: #2b3037;
+      --accent: #6b9cf5;
+      --accent-soft: #1d2840;
+      --on-accent: #0b1020;
+      --rec: #f26464;
+      --ok: #4cc27a;
+      --track: #2a2f36;
+      --kbd: #252a31;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .page { max-width: 1180px; margin: 0 auto; padding: 24px 16px 40px; }
+  h1 { font-size: 24px; line-height: 1.25; margin: 0 0 6px; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  .lead { color: var(--muted); margin: 0 0 20px; max-width: 72ch; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+
+  .setup { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: end; margin-bottom: 16px; }
+  .field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+  input, select {
+    font: inherit; color: var(--text); background: var(--bg);
+    border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; min-width: 190px; max-width: 100%;
+  }
+  input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .status { font-size: 14px; color: var(--muted); flex: 1 1 260px; padding-bottom: 8px; }
+  .status.ok { color: var(--ok); }
+  .status.error { color: var(--rec); }
+
+  button {
+    font: inherit; color: var(--text); background: var(--surface);
+    border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px;
+    display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+  button.recording { background: var(--rec); border-color: var(--rec); color: #fff; font-weight: 600; }
+  kbd {
+    font: 12px ui-monospace, Consolas, monospace; color: inherit;
+    background: var(--kbd); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px;
+  }
+  button.primary kbd, button.recording kbd { background: rgba(255, 255, 255, .22); border-color: transparent; }
+
+  .workspace { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 860px) { .workspace { grid-template-columns: minmax(0, 1fr); } }
+
+  .stage { position: relative; aspect-ratio: 4 / 3; background: #0d0f12; border-radius: 10px; overflow: hidden; }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .pill {
+    position: absolute; padding: 4px 10px; border-radius: 999px; font-size: 14px;
+    background: rgba(0, 0, 0, .62); color: #fff; pointer-events: none;
+  }
+  #recBadge { top: 12px; right: 12px; background: var(--rec); font-weight: 600; }
+  #warning { top: 12px; left: 12px; color: #ffd27a; }
+  #current { bottom: 12px; left: 12px; font-size: 16px; }
+  #toast { bottom: 12px; right: 12px; transition: opacity .3s; }
+  .placeholder {
+    position: absolute; inset: 0; display: flex; flex-direction: column; gap: 12px;
+    align-items: center; justify-content: center; text-align: center; padding: 16px; color: #c9ced6;
+  }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  [hidden] { display: none !important; }
+
+  .gestures { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .gesture {
+    display: grid; grid-template-columns: 22px 30px minmax(0, 1fr) auto; gap: 4px 8px; align-items: center;
+    padding: 8px 10px; border-radius: 8px; border: 1px solid transparent; cursor: pointer;
+  }
+  .gesture:hover { border-color: var(--border); }
+  .gesture.selected { background: var(--accent-soft); border-color: var(--accent); }
+  .gesture .key { font: 13px ui-monospace, Consolas, monospace; color: var(--muted); }
+  .gesture .emoji { font-size: 22px; line-height: 1; }
+  .gesture .name { font-weight: 600; }
+  .gesture .cmd { font-weight: 400; color: var(--muted); font-size: 13px; }
+  .gesture .how { font-size: 13px; color: var(--muted); line-height: 1.35; }
+  .gesture .count { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted); }
+  .gesture.done .count { color: var(--ok); font-weight: 600; }
+  .bar { grid-column: 3 / 5; height: 5px; border-radius: 3px; background: var(--track); overflow: hidden; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  .gesture.done .bar > div { background: var(--ok); }
+  .summary { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border-top: 1px solid var(--border); padding-top: 12px; }
+  .summary .total { flex: 1 1 100%; font-size: 14px; color: var(--muted); }
+
+  .tips { margin-top: 16px; }
+  .tips ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; max-width: 80ch; }
+  .privacy { color: var(--muted); font-size: 13px; margin: 16px 0 0; max-width: 80ch; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Запись жестов для PC-SIGNS</h1>
+  <p class="lead">
+    Это сбор данных для курсовой: система управления компьютером жестами рук.
+    Ты показываешь жесты в веб-камеру, а страница записывает координаты 21 точки руки.
+    В конце скачиваешь файл и отправляешь его тому, кто тебя попросил.
+  </p>
+
+  <section class="card setup">
+    <label class="field">Твой код
+      <input id="person" placeholder="например, p02" maxlength="20" autocomplete="off" spellcheck="false">
+    </label>
+    <label class="field">Камера
+      <select id="camera" disabled><option>не включена</option></select>
+    </label>
+    <div id="status" class="status">Загружаю модель MediaPipe…</div>
+  </section>
+
+  <div class="workspace">
+    <section class="card">
+      <div class="stage">
+        <canvas id="view"></canvas>
+        <div id="placeholder" class="placeholder">
+          <div>Камера пока выключена</div>
+          <button id="startCamera" class="primary" disabled>Включить камеру</button>
+        </div>
+        <div id="warning" class="pill" hidden></div>
+        <div id="recBadge" class="pill" hidden></div>
+        <div id="current" class="pill" hidden></div>
+        <div id="toast" class="pill" hidden></div>
+      </div>
+      <div class="controls">
+        <button id="rec" class="primary" disabled>Начать запись <kbd>Пробел</kbd></button>
+        <button id="discard" disabled>Отменить текущую <kbd>Backspace</kbd></button>
+        <button id="undo" disabled>Удалить последнюю</button>
+      </div>
+    </section>
+
+    <aside class="card">
+      <h2>Жесты</h2>
+      <ol id="gestures" class="gestures"></ol>
+      <div class="summary">
+        <div id="total" class="total"></div>
+        <button id="download" class="primary" disabled>Скачать файл</button>
+        <button id="clear" disabled>Очистить всё</button>
+      </div>
+    </aside>
+  </div>
+
+  <section class="card tips">
+    <h2>Как записывать</h2>
+    <ol>
+      <li>Впиши код, который тебе дали, например <b>p02</b> (латиницей). По нему твои записи отличаются от чужих. Имя вписывать не нужно.</li>
+      <li>Выбери жест цифрой <kbd>1</kbd>–<kbd>7</kbd> или кликом по списку. Покажи жест в камеру и нажми <kbd>Пробел</kbd>. Запись идёт, пока не нажмёшь пробел ещё раз.</li>
+      <li>Во время записи не держи руку неподвижно: води ей по всему кадру, приближай и отдаляй (примерно от полуметра до полутора метров), слегка поворачивай. Рука должна целиком помещаться в кадре, иначе кадр не сохранится.</li>
+      <li>Показывать можно любой рукой, какой удобнее. Если запишешь часть жестов и второй рукой, будет даже лучше.</li>
+      <li>Если показал не тот жест, нажми <kbd>Backspace</kbd>, и текущая запись не сохранится. Уже сохранённую запись удаляет кнопка «Удалить последнюю».</li>
+      <li>Когда полоска жеста заполнилась, переходи к следующему. Последний пункт, «просто рука», не менее важен, чем остальные: по нему система учится не реагировать на случайные движения.</li>
+      <li>В конце нажми «Скачать файл» и отправь его.</li>
+    </ol>
+    <p class="privacy">
+      Всё работает в твоём браузере. Из интернета загружаются только библиотека и модель MediaPipe.
+      Видео не сохраняется и никуда не отправляется: в файл попадают только координаты точек руки и код, который ты вписал.
+      Пока файл не скачан, записи хранятся в этом браузере, чтобы не пропасть при обновлении страницы. Кнопка «Очистить всё» их удаляет.
+    </p>
+  </section>
+</div>
+
+<video id="video" playsinline muted hidden></video>
+
+<script type="module">
+import { FilesetResolver, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.1.1/vision_bundle.mjs";
+
+const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.1.1/wasm";
+// Та же модель, что использует src/hand_tracker.py
+const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task";
+
+// Порядок и названия как в src/config.py
+const GESTURES = [
+  { id: "one",        emoji: "☝️", cmd: "курсор",      target: 300, how: "Указательный палец вверх, остальные сжаты. Ладонь к камере." },
+  { id: "fist",       emoji: "✊", cmd: "пауза",       target: 300, how: "Кулак." },
+  { id: "peace",      emoji: "✌️", cmd: "прокрутка",   target: 300, how: "Указательный и средний буквой V. Ладонь к камере." },
+  { id: "palm",       emoji: "🖐️", cmd: "вкл/выкл",    target: 300, how: "Открытая ладонь к камере, пальцы разведены." },
+  { id: "like",       emoji: "👍", cmd: "громкость +", target: 300, how: "Кулак, большой палец вверх." },
+  { id: "dislike",    emoji: "👎", cmd: "громкость −", target: 300, how: "Кулак, большой палец вниз." },
+  { id: "no_gesture", emoji: "🤚", cmd: "просто рука", target: 500, how: "Всё, что не команда: расслабленная рука, полусогнутые пальцы, переходы между жестами, почесать голову." },
+];
+const NUM_LANDMARKS = 21;
+const SAVE_EVERY = 3;  // сохранять каждый третий кадр с рукой, как в collect_data.py
+const STORAGE_KEY = "pc-signs-collect";
+
+// Колонки совпадают с data/own_landmarks.csv из src/collect_data.py
+const COLUMNS = [
+  "user_id", "session", "label", "handedness", "hand_score", "width", "height",
+  ...["x", "y", "z"].flatMap((axis) => Array.from({ length: NUM_LANDMARKS }, (_, i) => `${axis}${i}`)),
+];
+
+const $ = (id) => document.getElementById(id);
+const els = {
+  person: $("person"), camera: $("camera"), status: $("status"),
+  canvas: $("view"), video: $("video"), placeholder: $("placeholder"), startCamera: $("startCamera"),
+  warning: $("warning"), recBadge: $("recBadge"), current: $("current"), toast: $("toast"),
+  rec: $("rec"), discard: $("discard"), undo: $("undo"),
+  gestures: $("gestures"), total: $("total"), download: $("download"), clear: $("clear"),
+};
+const ctx = els.canvas.getContext("2d");
+
+const state = {
+  person: "",
+  session: makeSessionId(),
+  selected: 0,
+  recording: false,
+  take: [],         // строки текущей записи
+  handFrames: 0,    // кадры с рукой с начала записи, для прореживания
+  takes: [],        // сохранённые записи: { label, rows }
+  landmarker: null,
+  stream: null,
+  cameraReady: false,
+  lastVideoTime: -1,
+  lastTs: 0,
+};
+
+function makeSessionId() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+// ---------- Хранение незаконченных записей в браузере ----------
+
+function loadSaved() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+    if (saved && Array.isArray(saved.takes)) {
+      state.takes = saved.takes;
+      state.person = saved.person || "";
+    }
+  } catch {
+    // Хранилище недоступно: работаем без него
+  }
+}
+
+function persist() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ person: state.person, takes: state.takes }));
+  } catch {
+    // Не страшно: данные останутся в памяти до закрытия вкладки
+  }
+}
+
+// ---------- Интерфейс ----------
+
+function setStatus(text, kind = "") {
+  els.status.textContent = text;
+  els.status.className = `status ${kind}`;
+}
+
+let toastTimer;
+function toast(text) {
+  els.toast.textContent = text;
+  els.toast.hidden = false;
+  els.toast.style.opacity = 1;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { els.toast.style.opacity = 0; }, 2500);
+}
+
+function renderGestures() {
+  els.gestures.innerHTML = "";
+  GESTURES.forEach((g, i) => {
+    const li = document.createElement("li");
+    li.className = "gesture";
+    li.innerHTML = `
+      <span class="key">${i + 1}</span>
+      <span class="emoji">${g.emoji}</span>
+      <div>
+        <div class="name">${g.id} <span class="cmd">· ${g.cmd}</span></div>
+        <div class="how">${g.how}</div>
+      </div>
+      <span class="count"></span>
+      <div class="bar"><div></div></div>`;
+    li.addEventListener("click", () => selectGesture(i));
+    els.gestures.appendChild(li);
+  });
+}
+
+function countByLabel() {
+  const counts = Object.fromEntries(GESTURES.map((g) => [g.id, 0]));
+  for (const t of state.takes) counts[t.label] = (counts[t.label] || 0) + t.rows.length;
+  return counts;
+}
+
+function update() {
+  const counts = countByLabel();
+  [...els.gestures.children].forEach((li, i) => {
+    const g = GESTURES[i];
+    const n = counts[g.id];
+    li.classList.toggle("selected", i === state.selected);
+    li.classList.toggle("done", n >= g.target);
+    li.querySelector(".count").textContent = `${n}/${g.target}`;
+    li.querySelector(".bar > div").style.width = `${Math.min(n / g.target, 1) * 100}%`;
+  });
+
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  els.total.textContent = total ? `Всего записано: ${total} примеров` : "Пока ничего не записано";
+  els.download.disabled = total === 0 || state.recording;
+  els.clear.disabled = total === 0 || state.recording;
+  els.undo.disabled = state.takes.length === 0 || state.recording;
+
+  els.rec.disabled = !state.cameraReady;
+  els.rec.className = state.recording ? "recording" : "primary";
+  els.rec.innerHTML = state.recording
+    ? `Остановить и сохранить <kbd>Пробел</kbd>`
+    : `Начать запись <kbd>Пробел</kbd>`;
+  els.discard.disabled = !state.recording;
+
+  const g = GESTURES[state.selected];
+  els.current.textContent = `${g.emoji} ${g.id} · ${g.cmd}`;
+  els.current.hidden = !state.cameraReady;
+  els.recBadge.hidden = !state.recording;
+}
+
+function selectGesture(i) {
+  if (state.recording) {
+    toast("Сначала останови запись");
+    return;
+  }
+  state.selected = i;
+  update();
+}
+
+// ---------- Запись ----------
+
+function toggleRecording() {
+  if (!state.cameraReady) return;
+  if (!state.recording) {
+    if (!state.person) {
+      setStatus("Сначала впиши свой код, например p02", "error");
+      els.person.focus();
+      return;
+    }
+    state.recording = true;
+    state.take = [];
+    state.handFrames = 0;
+  } else {
+    state.recording = false;
+    const label = GESTURES[state.selected].id;
+    if (state.take.length) {
+      state.takes.push({ label, rows: state.take });
+      persist();
+      toast(`Сохранено ${state.take.length}: ${label}`);
+    } else {
+      toast("Ничего не записалось: рука не попала в кадр");
+    }
+    state.take = [];
+  }
+  update();
+}
+
+function discardTake() {
+  if (!state.recording) return;
+  state.recording = false;
+  state.take = [];
+  toast("Запись отменена");
+  update();
+}
+
+function undoLastTake() {
+  const last = state.takes[state.takes.length - 1];
+  if (!last || state.recording) return;
+  if (!confirm(`Удалить последнюю запись: ${last.label}, ${last.rows.length} примеров?`)) return;
+  state.takes.pop();
+  persist();
+  toast("Последняя запись удалена");
+  update();
+}
+
+function clearAll() {
+  if (!confirm("Удалить все записи из этого браузера? Если файл ещё не скачан, они пропадут.")) return;
+  state.takes = [];
+  persist();
+  update();
+}
+
+function csvCell(value) {
+  const s = String(value);
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function buildCsv() {
+  const lines = [COLUMNS.join(",")];
+  for (const t of state.takes) {
+    for (const row of t.rows) lines.push(row.map(csvCell).join(","));
+  }
+  return lines.join("\r\n") + "\r\n";
+}
+
+function downloadCsv() {
+  const name = `pc-signs_${state.person || "unknown"}_${state.session}.csv`;
+  const url = URL.createObjectURL(new Blob([buildCsv()], { type: "text/csv" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setStatus(`Файл ${name} скачан. Отправь его тому, кто попросил записаться.`, "ok");
+}
+
+// ---------- MediaPipe и камера ----------
+
+async function createLandmarker() {
+  const fileset = await FilesetResolver.forVisionTasks(WASM_URL);
+  const options = (delegate) => ({
+    baseOptions: { modelAssetPath: MODEL_URL, delegate },
+    runningMode: "VIDEO",
+    numHands: 1,
+  });
+  try {
+    return await HandLandmarker.createFromOptions(fileset, options("GPU"));
+  } catch {
+    return await HandLandmarker.createFromOptions(fileset, options("CPU"));
+  }
+}
+
+function cameraError(e) {
+  switch (e?.name) {
+    case "NotAllowedError": return "Нет доступа к камере. Разреши его через значок камеры в адресной строке и обнови страницу.";
+    case "NotFoundError":
+    case "OverconstrainedError": return "Камера не найдена. Подключи веб-камеру и обнови страницу.";
+    case "NotReadableError": return "Камеру занимает другая программа (Zoom, Teams, Discord). Закрой её и обнови страницу.";
+    default: return `Не удалось включить камеру: ${e?.message || e}`;
+  }
+}
+
+async function startCamera(deviceId) {
+  if (state.stream) state.stream.getTracks().forEach((t) => t.stop());
+  const video = { width: { ideal: 640 }, height: { ideal: 480 } };
+  if (deviceId) video.deviceId = { exact: deviceId };
+  else video.facingMode = "user";
+
+  state.stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+  els.video.srcObject = state.stream;
+  await els.video.play();
+  state.cameraReady = true;
+  els.placeholder.hidden = true;
+  await fillCameraList(state.stream.getVideoTracks()[0].getSettings().deviceId);
+  update();
+}
+
+async function fillCameraList(activeId) {
+  const cameras = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+  els.camera.innerHTML = "";
+  cameras.forEach((d, i) => {
+    const option = new Option(d.label || `Камера ${i + 1}`, d.deviceId);
+    option.selected = d.deviceId === activeId;
+    els.camera.add(option);
+  });
+  els.camera.disabled = cameras.length < 2;
+}
+
+// ---------- Обработка кадров ----------
+
+function extractHand(result) {
+  if (!result.landmarks?.length) return null;
+  // Камера показывается зеркально, поэтому и x сохраняем в зеркальных координатах,
+  // как в collect_data.py. Метку руки MediaPipe даёт для незеркального кадра,
+  // а на вход идёт именно он, так что её менять не нужно.
+  const points = result.landmarks[0].map((p) => ({ x: 1 - p.x, y: p.y, z: p.z }));
+  const category = result.handedness?.[0]?.[0];
+  return { points, handedness: category?.categoryName ?? "", score: category?.score ?? 0 };
+}
+
+function inFrame(points) {
+  return points.every((p) => p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1);
+}
+
+function makeRow(hand, label, width, height) {
+  const f = (v) => v.toFixed(5);
+  return [
+    state.person, state.session, label, hand.handedness, hand.score.toFixed(3), String(width), String(height),
+    ...hand.points.map((p) => f(p.x)), ...hand.points.map((p) => f(p.y)), ...hand.points.map((p) => f(p.z)),
+  ];
+}
+
+function processFrame(source, width, height) {
+  // В режиме VIDEO метки времени должны строго возрастать
+  const ts = Math.max(Math.round(performance.now()), state.lastTs + 1);
+  state.lastTs = ts;
+  const hand = extractHand(state.landmarker.detectForVideo(source, ts));
+
+  let warning = "Рука не найдена";
+  if (hand) {
+    if (inFrame(hand.points)) {
+      warning = null;
+      if (state.recording && ++state.handFrames % SAVE_EVERY === 0) {
+        state.take.push(makeRow(hand, GESTURES[state.selected].id, width, height));
+      }
+    } else {
+      warning = "Рука обрезана краем кадра";
+    }
+  }
+  return { hand, warning };
+}
+
+function draw(video, hand, warning) {
+  const w = video.videoWidth;
+  const h = video.videoHeight;
+  if (els.canvas.width !== w || els.canvas.height !== h) {
+    els.canvas.width = w;
+    els.canvas.height = h;
+  }
+  ctx.save();
+  ctx.translate(w, 0);
+  ctx.scale(-1, 1);
+  ctx.drawImage(video, 0, 0, w, h);
+  ctx.restore();
+
+  if (hand) {
+    const color = !warning ? (state.recording ? "#ef4444" : "#22c55e") : "#f59e0b";
+    const pts = hand.points.map((p) => [p.x * w, p.y * h]);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = color;
+    for (const { start, end } of HandLandmarker.HAND_CONNECTIONS) {
+      ctx.beginPath();
+      ctx.moveTo(...pts[start]);
+      ctx.lineTo(...pts[end]);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#ffffff";
+    for (const [x, y] of pts) {
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  els.warning.hidden = !warning;
+  els.warning.textContent = warning || "";
+  if (state.recording) els.recBadge.textContent = `● Запись · ${state.take.length}`;
+}
+
+function loop() {
+  const v = els.video;
+  if (state.cameraReady && v.readyState >= 2 && v.currentTime !== state.lastVideoTime) {
+    state.lastVideoTime = v.currentTime;
+    const { hand, warning } = processFrame(v, v.videoWidth, v.videoHeight);
+    draw(v, hand, warning);
+  }
+  requestAnimationFrame(loop);
+}
+
+// ---------- События ----------
+
+els.person.addEventListener("input", () => {
+  // Только латиница и цифры: русская «р» выглядит как латинская p, но для программы это другой код
+  const code = els.person.value.trim().replace(/[^A-Za-z0-9_-]/g, "");
+  if (code !== els.person.value) {
+    els.person.value = code;
+    setStatus("Код пишется латиницей и цифрами, например p02. Переключи раскладку; имя вписывать не нужно.", "error");
+  }
+  state.person = code;
+  persist();
+});
+
+els.camera.addEventListener("change", async () => {
+  if (state.recording) toggleRecording();
+  try {
+    await startCamera(els.camera.value);
+  } catch (e) {
+    setStatus(cameraError(e), "error");
+  }
+});
+
+els.startCamera.addEventListener("click", async () => {
+  els.startCamera.disabled = true;
+  setStatus("Включаю камеру…");
+  try {
+    await startCamera();
+    setStatus("Готово. Впиши код, выбери жест и нажми пробел.", "ok");
+    requestAnimationFrame(loop);
+  } catch (e) {
+    els.startCamera.disabled = false;
+    setStatus(cameraError(e), "error");
+  }
+});
+
+const actions = { rec: toggleRecording, discard: discardTake, undo: undoLastTake, download: downloadCsv, clear: clearAll };
+for (const [id, action] of Object.entries(actions)) {
+  els[id].addEventListener("click", (e) => {
+    e.currentTarget.blur();  // иначе пробел нажмёт эту кнопку ещё раз
+    action();
+  });
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.target instanceof Element && e.target.matches("input, select, textarea")) {
+    if (e.key === "Enter") e.target.blur();
+    return;
+  }
+  if (e.code === "Space") {
+    e.preventDefault();
+    if (!e.repeat) toggleRecording();
+  } else if (e.key === "Backspace") {
+    e.preventDefault();
+    discardTake();
+  } else if (/^[1-9]$/.test(e.key) && Number(e.key) <= GESTURES.length) {
+    selectGesture(Number(e.key) - 1);
+  }
+});
+
+// Для отладки из консоли браузера
+window.pcSigns = { state, processFrame, buildCsv, COLUMNS, GESTURES };
+
+// ---------- Запуск ----------
+
+async function init() {
+  loadSaved();
+  els.person.value = state.person;
+  renderGestures();
+  update();
+  if (state.takes.length) toast("Восстановлены записи, которые ещё не скачаны");
+
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    setStatus("Браузер не даёт доступ к камере на этой странице. Открой файл в Chrome или Edge.", "error");
+    return;
+  }
+  try {
+    state.landmarker = await createLandmarker();
+  } catch (e) {
+    console.error(e);
+    setStatus("Не удалось загрузить модель. Проверь интернет и обнови страницу.", "error");
+    return;
+  }
+  els.startCamera.disabled = false;
+  setStatus("Модель загружена. Включи камеру.");
+}
+
+init();
+</script>
+</body>
+</html>
