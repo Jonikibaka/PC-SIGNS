@@ -14,13 +14,11 @@
 
 import argparse
 import csv
-import os
 from collections import Counter
 from datetime import datetime
 
-# Без этой настройки Media Foundation на Windows открывает камеру по 10-20 секунд.
-# Её нужно задать до импорта cv2.
-os.environ.setdefault("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0")
+# src.camera должен импортироваться раньше cv2: он настраивает драйвер камеры
+from src.camera import open_camera  # isort: skip
 
 import cv2
 
@@ -48,29 +46,6 @@ def parse_args():
     parser.add_argument("--every", type=int, default=3, help="сохранять каждый N-й кадр с рукой")
     parser.add_argument("--target", type=int, default=300, help="сколько примеров каждого жеста набрать одному человеку")
     return parser.parse_args()
-
-
-def open_camera(index):
-    """Пробует открыть камеру через разные драйверы, пока один не отдаст кадр."""
-    if os.name == "nt":
-        backends = [cv2.CAP_MSMF, cv2.CAP_DSHOW, cv2.CAP_ANY]
-    else:
-        backends = [cv2.CAP_ANY]
-
-    for backend in backends:
-        cap = cv2.VideoCapture(index, backend)
-        if cap.isOpened() and cap.read()[0]:
-            print(f"Камера {index} открыта через {cap.getBackendName()}")
-            return cap
-        cap.release()
-
-    raise SystemExit(
-        f"Камера {index} не открылась. Возможные причины:\n"
-        "  - камеру занимает другая программа (Zoom, Teams, Discord, вкладка браузера);\n"
-        "  - Windows запрещает доступ: Параметры > Конфиденциальность > Камера >\n"
-        "    'Разрешить классическим приложениям доступ к камере';\n"
-        "  - камера под другим номером: попробуй --camera 1"
-    )
 
 
 def load_counts(path, person):
